@@ -1,5 +1,5 @@
 import {BIRTH_ANCHOR_ID,MIN_SCORE,timelineEvents,NORMAL_EVENT_LIMIT,AGE_GUIDE_WARNING,STORAGE_KEY,emptyDocument,sampleDocument,event,sortedEvents,parseDocument,guideEvents,appendGuide,escapeXml,cleanText,timelineLayout,rasterPlan,playbackPosition,playbackTime,documentHeading,periodLabel,removeEvents,restoreEvents} from './model.js';
-import {timelineSvg,traceGeometry,traceSegments,exportSvg,exportXImage,svgToCanvas,canvasBlob,videoSupport,createVideo,cameraSchedule} from './export.js';
+import {timelineSvg,traceGeometry,traceSegments,exportSvg,exportXImages,svgToCanvas,canvasBlob,videoSupport,createVideo,cameraSchedule} from './export.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)], esc=escapeXml;
 let doc=emptyDocument(),sample=sampleDocument(),showingSample=true,selectedId=null,guide='turning',toastTimer,undo=null;
 let playRaf=0,playStart=0,playElapsed=0,playing=false,playProgress=1;
@@ -282,11 +282,17 @@ function refreshExport(){
     if(pngPromise===request)status.textContent='PNGを作成できませんでした。SVGで保存してください。';
   });
 }
-$('#export-open').onclick=()=>{exportDoc=structuredClone(currentDoc());$('#export-dialog').showModal();refreshExport();};
+$('#export-open').onclick=()=>{
+  exportDoc=structuredClone(currentDoc());
+  resetXImages();
+  $('#export-dialog').showModal();
+  refreshExport();
+};
 $('#export-dialog').addEventListener('close',()=>{
   if($('#export-dialog').open)return;
   pngPromise=null;
   clearPngPreview();
+  resetXImages();
 });
 $('#png-preview-size').onclick=()=>{
   const actual=$('#export-preview').classList.toggle('actual-size');
@@ -320,19 +326,40 @@ $('#copy-share-caption').onclick = async () => {
 };
 
 $('#x-compose').href = 'https://x.com/intent/tweet?' + new URLSearchParams({text: shareCaption});
-$('#x-image-save').onclick = async () => {
-  const button = $('#x-image-save');
+const xPrepare = $('#x-image-prepare');
+const xDownloads = $('#x-image-downloads');
+const xStatus = $('#x-image-status');
+function resetXImages() {
+  xDownloads.replaceChildren();
+  xStatus.textContent = '';
+  xPrepare.disabled = false;
+}
+xPrepare.onclick = async () => {
   const snapshot = exportDoc;
-  button.disabled = true;
+  xPrepare.disabled = true;
+  xDownloads.replaceChildren();
+  xStatus.textContent = 'X用JPEGを作成中…';
+  const isCurrent = () => exportDoc === snapshot && $('#export-dialog').open;
   try {
-    const image = await exportXImage(snapshot);
-    if (exportDoc !== snapshot || !$('#export-dialog').open) return;
-    download(image, '人生年表-X用.jpg');
-    toast('X用のJPEGを保存しました。Xの投稿画面で添付してください。');
+    const images = await exportXImages(snapshot);
+    if (!isCurrent()) return;
+    xStatus.textContent = images.length === 1
+      ? '保存した画像をXの投稿画面で添付してください。'
+      : `${images.length}枚に分けました。保存した画像を番号順に添付してください。`;
+    xDownloads.replaceChildren(...images.map((image, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'outline-button';
+      button.textContent = images.length === 1 ? 'X用JPEGを保存' : `${index + 1}枚目を保存`;
+      button.onclick = () => {
+        download(image, images.length === 1 ? '人生年表-X用.jpg' : `人生年表-X用-${index + 1}.jpg`);
+      };
+      return button;
+    }));
   } catch (error) {
-    if (exportDoc === snapshot && $('#export-dialog').open) toast(error.message);
+    if (isCurrent()) xStatus.textContent = error.message;
   } finally {
-    button.disabled = false;
+    if (isCurrent()) xPrepare.disabled = false;
   }
 };
 

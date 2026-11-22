@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BIRTH_ANCHOR_ID,NORMAL_EVENT_LIMIT,MAX_EVENTS,AGE_GUIDE_WARNING,emptyDocument,event,validateDocument,parseDocument,guideEvents,appendGuide,chartGeometry,sortedEvents,escapeXml,cleanText,timelineLayout,wrapText,rasterPlan,playbackPosition,playbackTime,documentHeading,periodLabel,removeEvents,restoreEvents,layoutSpecs} from '../model.js';
-import {exportSvg,timelineSvg,traceGeometry,drawVideoFrame,cameraState,cameraSchedule,cameraFrameSvg,videoAssetPlan,xImageLayout,writeVideoFrames} from '../export.js';
+import {exportSvg,timelineSvg,traceGeometry,drawVideoFrame,cameraState,cameraSchedule,cameraFrameSvg,videoAssetPlan,xImageLayout,xImagePages,xPageSvg,writeVideoFrames} from '../export.js';
 
 test('JSON backups round-trip Unicode and negative scores without mutation',()=>{
   const doc={...emptyDocument(),name:'はるか 🏔',events:[event(25,'転機','ひと休み',-10,'気持ちを整えた。\n次の一歩へ。')]};
@@ -342,20 +342,61 @@ test('birth edits persist, stay fixed through deletion, and do not use an ordina
 });
 
 
-test('X JPEG fits the whole panorama into bounded dimensions with centered padding',()=>{
+test('X JPEG frames preserve size when possible and pad to X preview ratios',()=>{
   assert.deepEqual(xImageLayout(8192,1024),{
-    width:2048,height:683,contentWidth:2048,contentHeight:256,x:0,y:213
+    width:4096,height:2048,contentWidth:4096,contentHeight:512,x:0,y:768
   });
   assert.deepEqual(xImageLayout(1024,8192),{
-    width:683,height:2048,contentWidth:256,contentHeight:2048,x:213,y:0
+    width:3072,height:4096,contentWidth:512,contentHeight:4096,x:1280,y:0
   });
   assert.deepEqual(xImageLayout(1200,630),{
     width:1200,height:630,contentWidth:1200,contentHeight:630,x:0,y:0
   });
-  for(const [width,height] of [[8192,1],[1,8192],[2049,2049]]){
+  for(const [width,height] of [[8192,1],[1,8192],[4097,4097]]){
     const frame=xImageLayout(width,height);
-    assert.ok(frame.width <= 2048 && frame.height <= 2048);
-    assert.ok(frame.width <= frame.height*3 && frame.height <= frame.width*3);
+    assert.ok(frame.width <= 4096 && frame.height <= 4096);
+    assert.ok(frame.width <= frame.height*2 && frame.width >= frame.height*3/4);
     assert.ok(frame.x+frame.contentWidth <= frame.width && frame.y+frame.contentHeight <= frame.height);
+  }
+});
+
+test('X JPEG preserves a short panorama and divides a long one into intact consecutive cards',()=>{
+  const short = timelineLayout(emptyDocument());
+  assert.deepEqual(xImagePages(short),[{left:0,width:short.width,frame:xImageLayout(short.width,short.height)}]);
+  for (const ages of [
+    [3,6,9,12,15,18],
+    Array.from({length:30},(_,i)=>(i+1)*4),
+    Array.from({length:100},(_,i)=>i+1),
+    Array.from({length:30},()=>10)
+  ]) {
+    const doc = {...emptyDocument(),name:'長'.repeat(40),design:'D',events:ages.map(age=>event(age,'記録','出来事',1,'コメント'))};
+    const layout = timelineLayout(doc);
+    const pages = xImagePages(layout);
+    assert.ok(pages.length >= 2 && pages.length <= 4);
+    assert.equal(pages[0].left,0);
+    assert.equal(pages.at(-1).left+pages.at(-1).width,layout.width);
+    const svgs = pages.map((page,i)=>xPageSvg(doc,layout,page,i,pages.length));
+    for (let i=0;i<pages.length;i++) {
+      const page=pages[i];
+      if(i) assert.equal(page.left,pages[i-1].left+pages[i-1].width);
+      assert.match(svgs[i],new RegExp(`>${i+1} / ${pages.length}<`));
+      assert.ok(svgs[i].includes(doc.name+'の人生年表'));
+      assert.ok(page.frame.width <= 4096 && page.frame.height <= 4096);
+    }
+    for (const card of layout.bubbles) {
+      const owners=pages.map(({left,width},i)=>card.x-1>=left&&card.x+card.width+6<=left+width?i:-1).filter(i=>i>=0);
+      assert.equal(owners.length,1,`card ${card.index} must be wholly on one page`);
+      assert.equal(svgs.filter(svg=>svg.includes(`data-event-index="${card.index}"`)).length,1);
+      assert.ok(svgs[owners[0]].includes(`data-event-index="${card.index}"`));
+    }
+    for (const gap of layout.breaks) {
+      const label=`aria-label="${gap.from}歳から${gap.to}歳までの間隔を短縮"><rect x="`;
+      const owners=svgs.map((svg,i)=>svg.includes(label)?i:-1).filter(i=>i>=0);
+      assert.equal(owners.length,1);
+      const i=owners[0];
+      const x=Number(svgs[i].split(label)[1].split('"')[0]);
+      assert.ok(x>=pages[i].left && x+40<=pages[i].left+pages[i].width);
+    }
+    if(ages.length===30) assert.ok(pages[0].frame.contentWidth/pages[0].width>=0.9);
   }
 });

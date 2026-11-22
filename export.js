@@ -40,15 +40,23 @@ function tracePoints(points,progress) {
   if(points[index+1]){const a=points[index],b=points[index+1];visible.push({...b,x:a.x+(b.x-a.x)*fraction,y:a.y+(b.y-a.y)*fraction});}
   return {index,visible};
 }
-export function timelineSvg(doc,{layout=timelineLayout(doc),interactive=false,selectedId='',progress=1,showLine=true,maxVisibleIndex=Infinity,showGhost=true}={}) {
+export function timelineSvg(doc,{layout=timelineLayout(doc),interactive=false,selectedId='',progress=1,showLine=true,maxVisibleIndex=Infinity,showGhost=true,slice=null}={}) {
   const {width,height,pad,points,bubbles,low,box,minAge,maxAge}=layout,trace=traceGeometry(layout,progress);
   const design=outputDesign(doc.design), {ink:INK,line:RED,paper:PAPER,cards:COLORS}=design;
   const ticks=SCORE_TICKS;
   const ages=new Map(points.map(point=>[point.age,point.x]));
+  const inSlice = x => !slice || (x >= slice.left && x < slice.left + slice.width);
+  const labelX = x => slice ? Math.max(slice.left + 32, Math.min(x, slice.left + slice.width - 32)) : x;
+  const pageBubbles = slice ? bubbles.filter(b => inSlice(b.x + b.width / 2)) : bubbles;
+  const firstAge = slice ? pageBubbles[0].age : minAge;
+  const lastAge = slice ? pageBubbles.at(-1).age : maxAge;
+  const headX = slice ? slice.left + Math.min(pad, slice.width / 6) : pad;
+  const rightHeadX = slice ? slice.left + slice.width - (headX - slice.left) : width - pad;
+  const headingSize = slice ? Math.min(38, (rightHeadX - headX) / Math.max(...layout.titleLines.map(line => Array.from(line).length))) : 38;
   const gapY=box.y+box.height+29;
-  const gapMarkers=layout.breaks.map(({x,from,to})=>`<g data-age-break="" role="img" aria-label="${from}歳から${to}歳までの間隔を短縮"><rect x="${x-20}" y="${gapY-15}" width="40" height="22" fill="${PAPER}"/><path d="M${x-12} ${gapY+5}l9 -18m5 18l9 -18" stroke="${INK}" stroke-width="3"/></g>`).join('');
-  const axes=`<g data-panorama-axis=""><text x="${pad}" y="${box.y-60}" font-size="18" font-weight="700" fill="${INK}">人生の調子</text><text x="${width-pad}" y="${box.y-60}" text-anchor="end" font-size="16" fill="${design.muted}">${minAge===maxAge?minAge+'歳':minAge+'〜'+maxAge+'歳'}</text><rect x="${box.x-25}" y="${box.y-12}" width="${box.width+50}" height="${box.height+52}" rx="6" fill="${design.plot}"/>${ticks.map(n=>{const y=box.y+(10-n)/(10-low)*box.height;return `<line x1="${box.x}" x2="${box.x+box.width}" y1="${y}" y2="${y}" stroke="${n===0?design.edge:design.grid}" stroke-width="${n===0?2:1}" stroke-dasharray="${n===0||design.down?'0':'5 8'}"/>`;}).join('')}${design.down?[...ages.values()].map(x=>`<line x1="${x}" x2="${x}" y1="${box.y}" y2="${box.y+box.height}" stroke="${design.grid}"/>`).join(''):''}${[...ages].map(([age,x])=>`<text x="${x}" y="${box.y+box.height+32}" text-anchor="middle" font-size="18" font-weight="700" fill="${INK}" stroke="${PAPER}" stroke-width="4" paint-order="stroke">${age}歳</text>`).join('')}${gapMarkers}</g>`;
-  const visibleBubbles=bubbles.filter(b=>b.index<=maxVisibleIndex);
+  const gapMarkers=layout.breaks.filter(({x})=>inSlice(x)).map(({x: position,from,to})=>{const x=labelX(position);return `<g data-age-break="" role="img" aria-label="${from}歳から${to}歳までの間隔を短縮"><rect x="${x-20}" y="${gapY-15}" width="40" height="22" fill="${PAPER}"/><path d="M${x-12} ${gapY+5}l9 -18m5 18l9 -18" stroke="${INK}" stroke-width="3"/></g>`;}).join('');
+  const axes=`<g data-panorama-axis=""><text x="${headX}" y="${box.y-60}" font-size="18" font-weight="700" fill="${INK}">人生の調子</text><text x="${rightHeadX}" y="${box.y-60}" text-anchor="end" font-size="16" fill="${design.muted}">${firstAge===lastAge?firstAge+'歳':firstAge+'〜'+lastAge+'歳'}</text><rect x="${box.x-25}" y="${box.y-12}" width="${box.width+50}" height="${box.height+52}" rx="6" fill="${design.plot}"/>${ticks.map(n=>{const y=box.y+(10-n)/(10-low)*box.height;return `<line x1="${box.x}" x2="${box.x+box.width}" y1="${y}" y2="${y}" stroke="${n===0?design.edge:design.grid}" stroke-width="${n===0?2:1}" stroke-dasharray="${n===0||design.down?'0':'5 8'}"/>`;}).join('')}${design.down?[...ages.values()].map(x=>`<line x1="${x}" x2="${x}" y1="${box.y}" y2="${box.y+box.height}" stroke="${design.grid}"/>`).join(''):''}${[...ages].filter(([,x])=>inSlice(x)).map(([age,x])=>`<text x="${labelX(x)}" y="${box.y+box.height+32}" text-anchor="middle" font-size="18" font-weight="700" fill="${INK}" stroke="${PAPER}" stroke-width="4" paint-order="stroke">${age}歳</text>`).join('')}${gapMarkers}</g>`;
+  const visibleBubbles=pageBubbles.filter(b=>b.index<=maxVisibleIndex);
   const connectors=visibleBubbles.map(b=>`<path data-connector="${esc(b.id)}" data-point-x="${b.point.x}" data-point-y="${b.point.y}" d="${b.connector.map((point,i)=>`${i?'L':'M'}${point.x} ${point.y}`).join(' ')}" fill="none" stroke="${design.edge}" stroke-width="1.7" stroke-linejoin="round" opacity=".72"/>`).join('');
   const cards=visibleBubbles.map(b=>{
     const color=COLORS[b.index%COLORS.length],active=b.id===selectedId;
@@ -59,7 +67,7 @@ export function timelineSvg(doc,{layout=timelineLayout(doc),interactive=false,se
   const marks=points.filter((point,index)=>index<=maxVisibleIndex).map((point,index)=>{
     return `<g class="timeline-point${point.id===selectedId?' is-selected':''}" data-event-id="${esc(point.id)}" data-kind="point" ${interactive?`tabindex="0" role="button" aria-pressed="${point.id===selectedId}" aria-label="節目${index+1}、${point.age}歳、${esc(point.title||point.label||'未入力')}、スコア${point.score}"`:''}><circle cx="${point.x}" cy="${point.y}" r="22" fill="${INK}" fill-opacity="0"/><circle class="point-core" cx="${point.x}" cy="${point.y}" r="9" fill="${COLORS[index%COLORS.length]}" stroke="${INK}" stroke-width="3"/></g>`;
   }).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="${interactive?'group':'img'}" aria-label="時期、出来事、コメントと折れ線が左から右につながる人生年表" font-family="${design.font}" fill="${INK}" data-design="${esc(doc.design||'A')}"><rect width="${width}" height="${height}" rx="8" fill="${PAPER}"/>${design.shadow?`<rect x="12" y="12" width="${width-24}" height="${height-24}" rx="6" fill="none" stroke="${INK}" stroke-width="3"/>`:''}${textLines(layout.titleLines,pad,66,38,{weight:design.weight,lineHeight:50})}${axes}${showGhost?`<path data-ghost-trace="" d="${traceGeometry(layout,1).path}" stroke="${RED}" stroke-width="6.5" opacity=".1" fill="none"/>`:''}<path data-area="" d="${showLine?trace.area:''}" fill="${RED}" opacity="${design.opacity}"/>${connectors}<path data-trace="" d="${showLine&&!design.down?trace.path:''}" stroke="${RED}" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/><g data-trace-segments="">${showLine?traceSegments(trace.visible,doc.design):''}</g>${marks}${showLine&&trace.tip?`<circle data-trace-tip="" cx="${trace.tip.x}" cy="${trace.tip.y}" r="8" fill="${RED}" pointer-events="none"/>`:'<circle data-trace-tip="" cx="0" cy="0" r="0" fill="'+RED+'" pointer-events="none"/>'}${cards}${!points.length?textLines(['節目を追加すると年表が表示されます。'],pad,box.y+80,24,{fill:design.muted}):''}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="${interactive?'group':'img'}" aria-label="時期、出来事、コメントと折れ線が左から右につながる人生年表" font-family="${design.font}" fill="${INK}" data-design="${esc(doc.design||'A')}"><rect width="${width}" height="${height}" rx="8" fill="${PAPER}"/>${design.shadow?`<rect x="12" y="12" width="${width-24}" height="${height-24}" rx="6" fill="none" stroke="${INK}" stroke-width="3"/>`:''}${textLines(layout.titleLines,headX,66,headingSize,{weight:design.weight,lineHeight:50})}${axes}${showGhost?`<path data-ghost-trace="" d="${traceGeometry(layout,1).path}" stroke="${RED}" stroke-width="6.5" opacity=".1" fill="none"/>`:''}<path data-area="" d="${showLine?trace.area:''}" fill="${RED}" opacity="${design.opacity}"/>${connectors}<path data-trace="" d="${showLine&&!design.down?trace.path:''}" stroke="${RED}" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/><g data-trace-segments="">${showLine?traceSegments(trace.visible,doc.design):''}</g>${marks}${showLine&&trace.tip?`<circle data-trace-tip="" cx="${trace.tip.x}" cy="${trace.tip.y}" r="8" fill="${RED}" pointer-events="none"/>`:'<circle data-trace-tip="" cx="0" cy="0" r="0" fill="'+RED+'" pointer-events="none"/>'}${cards}${!points.length?textLines(['節目を追加すると年表が表示されます。'],pad,box.y+80,24,{fill:design.muted}):''}</svg>`;
 }
 export function exportSvg(doc) {return timelineSvg(doc);}
 // ===== SECTION: Bounded browser-local PNG rasterization =====
@@ -77,13 +85,14 @@ export async function svgToCanvas(svg,{maxDimension=8192,maxPixels=16000000}={})
   }finally{URL.revokeObjectURL(url);}
 }
 export function canvasBlob(canvas,type='image/png') {return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('画像を作成できませんでした。SVG保存をお試しください。')),type));}
-export function xImageLayout(width, height) {
-  // Bound the entire panorama first, then add padding on its shorter axis.
-  const scale = Math.min(1, 2048 / Math.max(width, height));
+const X_IMAGE_MAX_DIMENSION = 4096;
+const X_IMAGE_TARGET_WIDTH = 2048;
+export function xImageLayout(width, height, scale = Math.min(1, X_IMAGE_MAX_DIMENSION / Math.max(width, height))) {
+  // Keep each photo inside X’s documented 3:4–2:1 full-image display range.
   const contentWidth = Math.max(1, Math.round(width * scale));
   const contentHeight = Math.max(1, Math.round(height * scale));
-  const frameWidth = Math.max(contentWidth, Math.ceil(contentHeight / 3));
-  const frameHeight = Math.max(contentHeight, Math.ceil(contentWidth / 3));
+  const frameWidth = Math.max(contentWidth, Math.ceil(contentHeight * 3 / 4));
+  const frameHeight = Math.max(contentHeight, Math.ceil(contentWidth / 2));
   return {
     width: frameWidth,
     height: frameHeight,
@@ -94,22 +103,84 @@ export function xImageLayout(width, height) {
   };
 }
 
-export async function exportXImage(doc) {
-  const source = await svgToCanvas(exportSvg(doc), {maxDimension: 2048, maxPixels: 2048 ** 2});
-  const frame = xImageLayout(source.width, source.height);
-  const canvas = document.createElement('canvas');
-  canvas.width = frame.width;
-  canvas.height = frame.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('画像を作成できませんでした。');
-  ctx.fillStyle = outputDesign(doc.design).paper;
-  ctx.fillRect(0, 0, frame.width, frame.height);
-  ctx.drawImage(source, frame.x, frame.y, frame.contentWidth, frame.contentHeight);
-  for (const quality of [0.92, 0.78, 0.6]) {
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-    if (blob?.type === 'image/jpeg' && blob.size > 0 && blob.size < 5_000_000) return blob;
+export function xImagePages(layout) {
+  const {width, height, bubbles} = layout;
+  const pageCount = Math.min(4, Math.ceil(width / X_IMAGE_TARGET_WIDTH), Math.max(1, bubbles.length));
+  // Reserve space for the card borders and Design D's offset shadow at each seam.
+  const gaps = bubbles.slice(1).map((card, i) => Math.floor((bubbles[i].x + bubbles[i].width + 6 + card.x) / 2));
+  const edges = [0];
+  let nextGap = 0;
+  for (let remaining = pageCount; remaining > 1; remaining--) {
+    const start = edges.at(-1);
+    const target = start + (width - start) / remaining;
+    const lastGap = gaps.length - remaining + 1;
+    let bestGap = nextGap;
+    let bestCost = Infinity;
+    for (let i = nextGap; i <= lastGap; i++) {
+      const candidate = gaps[i];
+      const intersectsPoint = layout.points.some(point => Math.abs(point.x - candidate) < 12);
+      const cost = Math.abs(candidate - target) + (intersectsPoint ? 280 : 0);
+      if (cost < bestCost) {
+        bestGap = i;
+        bestCost = cost;
+      }
+    }
+    edges.push(gaps[bestGap]);
+    nextGap = bestGap + 1;
   }
-  throw new Error('5MB未満のJPEGを作成できませんでした。');
+  edges.push(width);
+  const widths = edges.slice(1).map((end, i) => end - edges[i]);
+  const scale = Math.min(1, X_IMAGE_MAX_DIMENSION / Math.max(height, ...widths));
+  return widths.map((pageWidth, index) => ({
+    left: edges[index], width: pageWidth, frame: xImageLayout(pageWidth, height, scale)
+  }));
+}
+
+export function xPageSvg(doc, layout, page, index, pageCount) {
+  const {left, width, frame} = page;
+  const svg = timelineSvg(doc, {layout, slice:pageCount > 1 ? page : null}).replace(/^<svg[^>]+>/, tag => tag
+    .replace(/ width="[^"]+"/, ` width="${frame.contentWidth}"`)
+    .replace(/ height="[^"]+"/, ` height="${frame.contentHeight}"`)
+    .replace(/ viewBox="[^"]+"/, ` viewBox="${left} 0 ${width} ${layout.height}" preserveAspectRatio="none"`));
+  if (pageCount === 1) return svg;
+  return svg.replace('</svg>', `${textLines([`${index + 1} / ${pageCount}`], left + 20, layout.height - 18, 18, {fill:outputDesign(doc.design).muted})}</svg>`);
+}
+
+export async function exportXImages(doc) {
+  const layout = timelineLayout(doc);
+  const design = outputDesign(doc.design);
+  const pages = xImagePages(layout);
+  const images = [];
+  for (const [index, page] of pages.entries()) {
+    const {frame} = page;
+    // Render the SVG slice directly so text is never downscaled before the final rasterization.
+    const pageSvg = xPageSvg(doc, layout, page, index, pages.length);
+    const source = await svgToCanvas(pageSvg, {maxDimension:X_IMAGE_MAX_DIMENSION, maxPixels:X_IMAGE_MAX_DIMENSION ** 2});
+    let canvas = source;
+    if (frame.width !== source.width || frame.height !== source.height) {
+      canvas = document.createElement('canvas');
+      canvas.width = frame.width;
+      canvas.height = frame.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('画像を作成できませんでした。');
+      ctx.fillStyle = design.paper;
+      ctx.fillRect(0, 0, frame.width, frame.height);
+      ctx.drawImage(source, frame.x, frame.y);
+      source.width = source.height = 1;
+    }
+    let jpeg;
+    for (const quality of [0.92, 0.78, 0.6]) {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (blob?.type === 'image/jpeg' && blob.size > 0 && blob.size < 5_000_000) {
+        jpeg = blob;
+        break;
+      }
+    }
+    canvas.width = canvas.height = 1;
+    if (!jpeg) throw new Error('5MB未満のJPEGを作成できませんでした。');
+    images.push(jpeg);
+  }
+  return images;
 }
 
 function mediaRecorderMime() {
